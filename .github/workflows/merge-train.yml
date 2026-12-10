@@ -24,7 +24,8 @@ concurrency:
   group: merge-train
   cancel-in-progress: false
 
-permissions: {}
+permissions:
+    contents: read
 
 jobs:
   reconcile:
