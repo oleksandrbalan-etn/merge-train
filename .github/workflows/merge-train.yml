@@ -1,0 +1,67 @@
+# Merge train: PR se merguji po jednom, merge commitem, vzdy rebasnute na cilovou vetev
+# (semi-linearni historie). Stav drzi labely, tenhle workflow je jen kratky "reconcile",
+# ktery se podiva na stav repa a udela dalsi krok. Nikdy neceka na pipeline.
+#
+# Navod k nastaveni: .github/merge-train/README.md
+
+name: merge-train
+
+on:
+  pull_request_target:
+    types: [labeled, unlabeled, synchronize, closed]
+  workflow_run:
+    workflows: ["CI"]               # <- nazev vaseho PR CI workflow (muze jich byt vic)
+    types: [completed]
+  push:
+    branches: [dev, 'release/**']   # ostatni cilove vetve (feature) chyti cron
+  schedule:
+    - cron: '*/15 * * * *'          # pojistka: timeouty, ztracene eventy, hotfixy do feature vetvi
+  workflow_dispatch:
+
+# Jeden koordinator najednou. Cekajici beh se pri dalsi udalosti nahradi novym,
+# coz nevadi: kazdy beh cte cely stav znovu.
+concurrency:
+  group: merge-train
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  reconcile:
+    # Odfiltruje udalosti, ktere vlak nezajimaji (vlastni zmeny labelu botem, push do PR mimo vlak...).
+    if: >-
+      (github.event_name != 'pull_request_target' &&
+        (github.event_name != 'workflow_run' || github.event.workflow_run.event == 'pull_request')) ||
+      (github.event.action == 'closed' &&
+        contains(github.event.pull_request.labels.*.name, 'merge-train: in progress')) ||
+      (github.event.sender.type != 'Bot' && (
+        ((github.event.action == 'labeled' || github.event.action == 'unlabeled') &&
+          startsWith(github.event.label.name, 'merge-train')) ||
+        (github.event.action == 'synchronize' &&
+          contains(github.event.pull_request.labels.*.name, 'merge-train: in progress'))
+      ))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Token GitHub App
+        id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.MERGE_TRAIN_APP_ID }}
+          private-key: ${{ secrets.MERGE_TRAIN_APP_PRIVATE_KEY }}
+
+      # Skript se bere vzdy z vychozi vetve, nikdy z PR (pull_request_target ma pristup k secretum).
+      - name: Checkout skriptu
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.repository.default_branch || '' }}
+          path: merge-train-bot
+          sparse-checkout: .github/merge-train
+          persist-credentials: false
+
+      - name: Reconcile
+        env:
+          TRAIN_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          MERGE_TRAIN_TIMEOUT_MINUTES: ${{ vars.MERGE_TRAIN_TIMEOUT_MINUTES || '120' }}
+        run: python3 merge-train-bot/.github/merge-train/reconcile.py

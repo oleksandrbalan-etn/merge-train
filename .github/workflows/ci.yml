@@ -1,0 +1,57 @@
+# PR pipeline. Nazev "CI" musi sedet s on.workflow_run.workflows v merge-train.yml.
+# Joby bezi za sebou a kazdy si umele pocka, aby pipeline trvala cca 6-7 min.
+# Delku jde zmenit repo variables LINT_DELAY / BUILD_DELAY / TEST_DELAY (sekundy).
+
+name: CI
+
+on:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew ktlintCheck
+      - name: Mock – dlouhy lint
+        run: sleep ${{ vars.LINT_DELAY || 60 }}
+
+  build:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew assemble
+      - name: Mock – dlouhy build
+        run: sleep ${{ vars.BUILD_DELAY || 120 }}
+
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - run: ./gradlew test
+      - name: Mock – dlouhe testy
+        run: sleep ${{ vars.TEST_DELAY || 120 }}
